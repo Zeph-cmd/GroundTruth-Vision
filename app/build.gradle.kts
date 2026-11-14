@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "com.roadvision.mvp"
+    namespace = "com.groundtruth.vision"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.roadvision.mvp"
+        applicationId = "com.groundtruth.vision"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -42,8 +42,13 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -93,8 +98,22 @@ dependencies {
     // Location
     implementation("com.google.android.gms:play-services-location:21.3.0")
 
+    // EXIF
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
+
+    // License verification + online activation
+    implementation("org.bouncycastle:bcprov-jdk15to18:1.79")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // Testing
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.12.0")
+    testImplementation("org.mockito.kotlin:mockito-kotlin:5.3.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.json:json:20240303")
 
     debugImplementation(composeBom)
     debugImplementation("androidx.compose.ui:ui-tooling")

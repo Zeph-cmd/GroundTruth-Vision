@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "RoadVision MVP"
+rootProject.name = "GroundTruth Vision"
 include(":app")

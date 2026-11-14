@@ -1,4 +1,4 @@
-# RoadVision MVP
+# GroundTruth Vision
 
 A road intelligence data collection Android app. Captures geotagged road images automatically by selecting best frames while driving or walking, storing everything locally on the device.
 
@@ -23,9 +23,9 @@ A road intelligence data collection Android app. Captures geotagged road images 
 ## Project Structure
 
 ```
-app/src/main/java/com/roadvision/mvp/
+app/src/main/java/com/groundtruth/vision/
 ├── MainActivity.kt              (UI + permissions)
-├── RoadVisionApp.kt             (Hilt Application)
+├── GroundTruthApp.kt             (Hilt Application)
 ├── capture/
 │   ├── CaptureService.kt       (Foreground service)
 │   ├── CameraManager.kt        (CameraX auto-capture)
@@ -43,7 +43,7 @@ app/src/main/java/com/roadvision/mvp/
 ├── data/
 │   ├── CaptureRepository.kt    (Data layer)
 │   ├── db/
-│   │   ├── RoadVisionDatabase.kt
+│   │   ├── GroundTruthDatabase.kt
 │   │   ├── TripEntity.kt
 │   │   ├── TripDao.kt
 │   │   ├── PhotoEntity.kt
@@ -53,14 +53,14 @@ app/src/main/java/com/roadvision/mvp/
 ├── di/
 │   └── DatabaseModule.kt       (Hilt modules)
 └── ui/
-    ├── RoadVisionViewModel.kt
+    ├── GroundTruthViewModel.kt
     └── theme/
 ```
 
 ## File Storage (on device)
 
 ```
-<app-external-files>/RoadVision/Trips/
+<app-external-files>/GroundTruth/Trips/
 ├── Trip_1/
 │   ├── image0001.jpg
 │   ├── image0002.jpg
@@ -82,4 +82,4 @@ app/src/main/java/com/roadvision/mvp/
 4. Walk or drive — the app captures the best frames
 5. Watch the photo count and GPS coordinates update in real-time
 6. Tap **End Trip** when done
-7. Check your trip data in the device files: `Android/data/com.roadvision.mvp/files/RoadVision/Trips/`
+7. Check your trip data in the device files: `Android/data/com.groundtruth.vision/files/GroundTruth/Trips/`

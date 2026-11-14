@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">RoadVision MVP</string>
+    <string name="app_name">GroundTruth Vision</string>
     <string name="permission_camera">Camera</string>
     <string name="permission_location">Location</string>
     <string name="permission_notifications">Notifications</string>
