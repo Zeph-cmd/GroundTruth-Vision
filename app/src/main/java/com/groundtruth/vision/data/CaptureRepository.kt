@@ -84,8 +84,9 @@ class CaptureRepository @Inject constructor(
         jpegBytes: ByteArray,
         videoFile: File,
         fullVideoFile: File? = null,
-        latitude: Double,
-        longitude: Double,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        accuracy: Float? = null,
         isManual: Boolean = false,
         sourceType: String = "ANDROID_CAMERA"
     ): Long = withContext(Dispatchers.IO) {
@@ -104,6 +105,7 @@ class CaptureRepository @Inject constructor(
             videoFullPath = videoFullPath,
             latitude = latitude,
             longitude = longitude,
+            accuracy = accuracy,
             timestamp = System.currentTimeMillis(),
             isManual = isManual,
             sourceType = sourceType
@@ -170,8 +172,14 @@ class CaptureRepository @Inject constructor(
                 put("file", photo.filePath.substringAfterLast("/"))
                 put("video", photo.videoPath?.substringAfterLast("/") ?: "")
                 put("video_full", photo.videoFullPath?.substringAfterLast("/") ?: "")
-                put("latitude", photo.latitude)
-                put("longitude", photo.longitude)
+                if (photo.latitude != null && photo.longitude != null) {
+                    put("latitude", photo.latitude)
+                    put("longitude", photo.longitude)
+                    photo.accuracy?.let { put("accuracy", it) }
+                } else {
+                    put("latitude", JSONObject.NULL)
+                    put("longitude", JSONObject.NULL)
+                }
                 put("timestamp", dateFormat.format(Date(photo.timestamp)))
                 put("source", photo.sourceType)
             })

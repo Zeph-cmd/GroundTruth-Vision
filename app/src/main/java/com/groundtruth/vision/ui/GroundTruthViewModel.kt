@@ -287,9 +287,16 @@ class GroundTruthViewModel @Inject constructor(
 
     fun takeManualPhoto(lifecycleOwner: androidx.lifecycle.LifecycleOwner? = null) {
         viewModelScope.launch {
-            val location = locationTracker.currentLocation.value
-            val lat = location?.latitude ?: 0.0
-            val lng = location?.longitude ?: 0.0
+            // Capture fresh GPS location at the exact moment of shutter
+            val location = locationTracker.getCurrentFreshLocation()
+            val hasGpsFix = location != null && (location.latitude != 0.0 || location.longitude != 0.0)
+            val lat = if (hasGpsFix) location?.latitude else null
+            val lng = if (hasGpsFix) location?.longitude else null
+            val accuracy = if (hasGpsFix) location?.accuracy else null
+
+            if (!hasGpsFix) {
+                _statusMessage.value = "No GPS fix yet"
+            }
 
             var activeBatch = repository.getActiveManualBatch()
 
@@ -317,10 +324,13 @@ class GroundTruthViewModel @Inject constructor(
                     videoFile = media.videoFile,
                     latitude = lat,
                     longitude = lng,
+                    accuracy = accuracy,
                     isManual = true,
                     sourceType = com.groundtruth.vision.source.SourceType.ANDROID_CAMERA.name
                 )
-                _statusMessage.value = "Manual photo taken"
+                if (hasGpsFix) {
+                    _statusMessage.value = "Manual photo taken (${String.format(Locale.US, "%.1fm", accuracy ?: 0f)})"
+                }
             } else {
                 _statusMessage.value = "Capture failed"
             }

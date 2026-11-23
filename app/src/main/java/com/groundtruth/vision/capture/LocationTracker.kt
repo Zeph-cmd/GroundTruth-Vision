@@ -80,6 +80,29 @@ class LocationTracker @Inject constructor(
         Log.d(TAG, "Location tracking started")
     }
 
+    @SuppressLint("MissingPermission")
+    suspend fun getCurrentFreshLocation(): Location? = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        try {
+            fusedClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { loc ->
+                    if (loc != null) {
+                        _currentLocation.value = loc
+                        if (cont.isActive) cont.resume(loc, null)
+                    } else {
+                        val fallback = currentLocation.value
+                        if (cont.isActive) cont.resume(fallback, null)
+                    }
+                }
+                .addOnFailureListener {
+                    val fallback = currentLocation.value
+                    if (cont.isActive) cont.resume(fallback, null)
+                }
+        } catch (e: Exception) {
+            val fallback = currentLocation.value
+            if (cont.isActive) cont.resume(fallback, null)
+        }
+    }
+
     fun stopTracking() {
         if (!isTracking) return
         fusedClient.removeLocationUpdates(locationCallback)
