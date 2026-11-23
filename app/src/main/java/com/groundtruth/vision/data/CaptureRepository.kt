@@ -83,6 +83,7 @@ class CaptureRepository @Inject constructor(
         tripId: Long,
         jpegBytes: ByteArray,
         videoFile: File,
+        fullVideoFile: File? = null,
         latitude: Double,
         longitude: Double,
         isManual: Boolean = false,
@@ -90,14 +91,17 @@ class CaptureRepository @Inject constructor(
     ): Long = withContext(Dispatchers.IO) {
         val imageIndex = imageStorage.getImageCount(tripId, isManual) + 1
         val framePath = imageStorage.saveImage(tripId, imageIndex, jpegBytes, isManual)
-        val videoPath = if (!isManual) imageStorage.saveVideo(tripId, imageIndex, videoFile, isManual) else null
+        val videoPath = if (!isManual && videoFile.exists()) imageStorage.saveVideo(tripId, imageIndex, videoFile, isManual) else null
+        val videoFullPath = if (!isManual && fullVideoFile != null && fullVideoFile.exists()) imageStorage.saveFullVideo(tripId, imageIndex, fullVideoFile, isManual) else null
         
         if (videoFile.exists()) videoFile.delete()
+        if (fullVideoFile != null && fullVideoFile.exists()) fullVideoFile.delete()
 
         val photo = PhotoEntity(
             tripId = tripId,
             filePath = framePath,
             videoPath = videoPath,
+            videoFullPath = videoFullPath,
             latitude = latitude,
             longitude = longitude,
             timestamp = System.currentTimeMillis(),
@@ -156,6 +160,8 @@ class CaptureRepository @Inject constructor(
     private suspend fun writeMetadataJson(tripId: Long, endTime: Long, photos: List<PhotoEntity>, isManual: Boolean = false) = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences("groundtruth_prefs", android.content.Context.MODE_PRIVATE)
         val testerId = prefs.getString("tester_id", "UNKNOWN")
+        val trip = tripDao.getTripById(tripId)
+        val tripName = trip?.name ?: if (isManual) "Manual_Batch_$tripId" else "Trip_$tripId"
 
         val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
         val photosArray = JSONArray()
@@ -163,6 +169,7 @@ class CaptureRepository @Inject constructor(
             photosArray.put(JSONObject().apply {
                 put("file", photo.filePath.substringAfterLast("/"))
                 put("video", photo.videoPath?.substringAfterLast("/") ?: "")
+                put("video_full", photo.videoFullPath?.substringAfterLast("/") ?: "")
                 put("latitude", photo.latitude)
                 put("longitude", photo.longitude)
                 put("timestamp", dateFormat.format(Date(photo.timestamp)))
@@ -176,6 +183,7 @@ class CaptureRepository @Inject constructor(
             put("testerId", testerId)
             put("deviceModel", android.os.Build.MODEL)
             put("tripId", tripId)
+            put("tripName", tripName)
             put("endTime", dateFormat.format(Date(endTime)))
             put("photoCount", photos.size)
             put("source", tripSourceType)

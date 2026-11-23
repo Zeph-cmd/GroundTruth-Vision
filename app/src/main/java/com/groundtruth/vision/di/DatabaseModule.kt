@@ -2,8 +2,10 @@ package com.groundtruth.vision.di
 
 import android.content.Context
 import androidx.room.Room
-import com.groundtruth.vision.data.db.PhotoDao
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.groundtruth.vision.data.db.GroundTruthDatabase
+import com.groundtruth.vision.data.db.PhotoDao
 import com.groundtruth.vision.data.db.TripDao
 import dagger.Module
 import dagger.Provides
@@ -16,6 +18,12 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
 
+    private val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(database: SupportSQLiteDatabase) {
+            database.execSQL("ALTER TABLE photos ADD COLUMN videoFullPath TEXT DEFAULT NULL")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): GroundTruthDatabase {
@@ -23,7 +31,9 @@ object DatabaseModule {
             context,
             GroundTruthDatabase::class.java,
             "groundtruth.db"
-        ).fallbackToDestructiveMigration()
+        )
+            .addMigrations(MIGRATION_4_5)
+            .fallbackToDestructiveMigration()
             .build()
     }
 

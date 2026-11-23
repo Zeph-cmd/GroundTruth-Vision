@@ -23,6 +23,7 @@ data class PhotoEntity(
     val tripId: Long,
     val filePath: String,
     val videoPath: String? = null,
+    val videoFullPath: String? = null,
     val latitude: Double,
     val longitude: Double,
     val timestamp: Long,

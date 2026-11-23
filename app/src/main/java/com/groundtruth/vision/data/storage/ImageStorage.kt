@@ -40,6 +40,7 @@ class ImageStorage @Inject constructor(
         }
         File(tripFolder, "frames").mkdirs()
         File(tripFolder, "videos").mkdirs()
+        File(tripFolder, "videos_full").mkdirs()
         return tripFolder
     }
 
@@ -67,6 +68,19 @@ class ImageStorage @Inject constructor(
             destFile.absolutePath
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save video", e)
+            null
+        }
+    }
+
+    fun saveFullVideo(tripId: Long, videoIndex: Int, sourceFile: File, isManual: Boolean = false): String? {
+        val tripFolder = getTripFolder(tripId, isManual)
+        val videosFullDir = File(tripFolder, "videos_full")
+        val destFile = File(videosFullDir, "video${String.format("%04d", videoIndex)}_full.mp4")
+        return try {
+            sourceFile.copyTo(destFile, overwrite = true)
+            destFile.absolutePath
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save full video", e)
             null
         }
     }
@@ -122,6 +136,20 @@ class ImageStorage @Inject constructor(
                 }
             }
             manifest.put("video_hashes", videoHashes)
+
+            val videosFullDir = File(tripFolder, "videos_full")
+            val videoFullHashes = JSONArray()
+            if (videosFullDir.exists()) {
+                videosFullDir.listFiles()?.sortedBy { it.name }?.forEach { file ->
+                    if (file.isFile && file.extension == "mp4") {
+                        videoFullHashes.put(JSONObject().apply {
+                            put("filename", file.name)
+                            put("hash", calculateSHA256(file))
+                        })
+                    }
+                }
+            }
+            manifest.put("video_full_hashes", videoFullHashes)
 
             val manifestFile = File(tripFolder, "manifest.json")
             manifestFile.writeText(manifest.toString(2))

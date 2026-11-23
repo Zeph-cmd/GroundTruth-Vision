@@ -5,7 +5,7 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [TripEntity::class, PhotoEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class GroundTruthDatabase : RoomDatabase() {

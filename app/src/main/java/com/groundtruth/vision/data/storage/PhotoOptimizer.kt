@@ -149,9 +149,11 @@ object PhotoOptimizer {
         tempTargetFolder.mkdirs()
         val destFramesDir = File(tempTargetFolder, "frames").apply { mkdirs() }
         val destVideosDir = File(tempTargetFolder, "videos").apply { mkdirs() }
+        val destVideosFullDir = File(tempTargetFolder, "videos_full").apply { mkdirs() }
 
         val srcFramesDir = File(sourceTripFolder, "frames")
         val srcVideosDir = File(sourceTripFolder, "videos")
+        val srcVideosFullDir = File(sourceTripFolder, "videos_full")
         val srcMetadataFile = File(sourceTripFolder, "metadata.json")
 
         // 1. Copy metadata.json intact
@@ -168,7 +170,16 @@ object PhotoOptimizer {
             }
         }
 
-        // 3. Process frame photos
+        // 3. Copy full 30-second videos intact if present
+        if (srcVideosFullDir.exists()) {
+            srcVideosFullDir.listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    file.copyTo(File(destVideosFullDir, file.name), overwrite = true)
+                }
+            }
+        }
+
+        // 4. Process frame photos
         val maxDim = quality.maxDimension ?: Int.MAX_VALUE
         if (srcFramesDir.exists()) {
             srcFramesDir.listFiles()?.sortedBy { it.name }?.forEach { file ->
@@ -235,6 +246,17 @@ object PhotoOptimizer {
             }
         }
         manifest.put("video_hashes", videoHashes)
+
+        val videoFullHashes = JSONArray()
+        destVideosFullDir.listFiles()?.sortedBy { it.name }?.forEach { file ->
+            if (file.isFile && file.extension.equals("mp4", ignoreCase = true)) {
+                videoFullHashes.put(JSONObject().apply {
+                    put("filename", file.name)
+                    put("hash", calculateSHA256(file))
+                })
+            }
+        }
+        manifest.put("video_full_hashes", videoFullHashes)
 
         File(tempTargetFolder, "manifest.json").writeText(manifest.toString(2))
         return tempTargetFolder
