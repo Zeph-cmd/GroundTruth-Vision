@@ -8,9 +8,12 @@ import com.groundtruth.vision.capture.CaptureService
 import com.groundtruth.vision.capture.LocationTracker
 import com.groundtruth.vision.data.CaptureRepository
 import com.groundtruth.vision.data.storage.TransferQuality
+import com.groundtruth.vision.license.DeviceUtils
 import com.groundtruth.vision.license.LicenseManager
 import com.groundtruth.vision.license.TripRelayClient
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +23,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -69,6 +73,7 @@ class GroundTruthViewModel @Inject constructor(
 
     private val licenseManager = LicenseManager(application)
     private val relayClient = TripRelayClient(application)
+    private var cloudUploadJob: Job? = null
 
     private val _isActivated = MutableStateFlow(false)
     private val _isExpired = MutableStateFlow(false)
@@ -189,7 +194,7 @@ class GroundTruthViewModel @Inject constructor(
             licenseMessage = licenseMessage,
             isPaidSubscriber = isPaidSubscriber,
             isRelayEnabled = isRelayEnabled,
-            isCloudUploadAvailable = isRelayEnabled, // Shows cloud upload whenever probe returns enabled: true
+            isCloudUploadAvailable = isRelayEnabled,
             hasCloudSharingCredential = relayClient.hasCredential(),
             isCapturing = isCapturing,
             tripId = _currentTripId.value,
@@ -287,7 +292,6 @@ class GroundTruthViewModel @Inject constructor(
 
     fun takeManualPhoto(lifecycleOwner: androidx.lifecycle.LifecycleOwner? = null) {
         viewModelScope.launch {
-            // Capture fresh GPS location at the exact moment of shutter
             val location = locationTracker.getCurrentFreshLocation()
             val hasGpsFix = location != null && (location.latitude != 0.0 || location.longitude != 0.0)
             val lat = if (hasGpsFix) location?.latitude else null
@@ -406,9 +410,10 @@ class GroundTruthViewModel @Inject constructor(
     /** One-time connection for Cloud Sharing. */
     fun connectCloudSharing(code: String, onResult: (Boolean, String) -> Unit) {
         viewModelScope.launch {
-            val fingerprint = android.os.Build.MODEL
+            val fingerprint = DeviceUtils.getDeviceFingerprint(application)
             val result = relayClient.connectCloudSharing(code, fingerprint)
             if (result.isSuccess) {
+                refreshLicenseStatus()
                 onResult(true, "Cloud sharing connected.")
             } else {
                 onResult(false, result.exceptionOrNull()?.message ?: "This code is not an active paid license for this device.")
@@ -416,8 +421,18 @@ class GroundTruthViewModel @Inject constructor(
         }
     }
 
+    /** Cancel ongoing Cloud Upload. */
+    fun cancelCloudUpload() {
+        cloudUploadJob?.cancel()
+        cloudUploadJob = null
+        _isUploadingCloud.value = false
+        _cloudUploadStatus.value = null
+        _statusMessage.value = "Upload cancelled."
+    }
+
     /**
-     * Cloud Relay upload flow with quality selection.
+     * Cloud Relay upload flow with packaging watchdog (120s), pre-flight connectivity check,
+     * phase progress updates, and automatic stall retries.
      */
     fun uploadToCloudRelay(
         zipFileName: String,
@@ -425,10 +440,21 @@ class GroundTruthViewModel @Inject constructor(
         isManualType: Boolean = false,
         quality: TransferQuality = TransferQuality.ORIGINAL
     ) {
-        viewModelScope.launch {
+        cloudUploadJob?.cancel()
+        cloudUploadJob = viewModelScope.launch {
+            // 1. Pre-flight network check
+            if (!relayClient.isNetworkAvailable(application)) {
+                _isUploadingCloud.value = false
+                _cloudUploadStatus.value = null
+                _statusMessage.value = TripRelayClient.MSG_NO_INTERNET
+                return@launch
+            }
+
             _isUploadingCloud.value = true
             _cloudUploadProgress.value = 0.05f
-            _cloudUploadStatus.value = "Preparing package..."
+            _cloudUploadStatus.value = "Preparing package…"
+
+            var zipFile: File? = null
 
             try {
                 val targetIds = if (tripIds != null) {
@@ -439,30 +465,41 @@ class GroundTruthViewModel @Inject constructor(
                     repository.getAllTripIdsFromStorage()
                 }
 
-                val zipFile = repository.prepareZipForSharing(zipFileName, targetIds, quality)
+                // 2. Packaging watchdog (120 seconds timeout)
+                zipFile = withTimeoutOrNull(120_000L) {
+                    repository.prepareZipForSharing(zipFileName, targetIds, quality)
+                }
+
                 if (zipFile == null || !zipFile.exists()) {
                     _isUploadingCloud.value = false
-                    _cloudUploadStatus.value = "Upload failed: No data found"
+                    _cloudUploadStatus.value = null
+                    _statusMessage.value = "Packaging is taking too long. Try Mild optimization or a shorter trip."
                     return@launch
                 }
 
-                val result = relayClient.performCloudUpload(
-                    file = zipFile
-                ) { progress, message ->
+                // 3. Perform cloud upload with per-chunk progress updates
+                val result = relayClient.performCloudUpload(file = zipFile) { progress, message ->
                     _cloudUploadProgress.value = progress
                     _cloudUploadStatus.value = message
                 }
 
                 _isUploadingCloud.value = false
-                _cloudUploadStatus.value = result.userMessage
-
-                // Clean up local temp package after upload
-                if (zipFile.exists()) {
-                    zipFile.delete()
-                }
+                _cloudUploadStatus.value = null
+                _statusMessage.value = result.userMessage
             } catch (e: Exception) {
                 _isUploadingCloud.value = false
-                _cloudUploadStatus.value = "Upload failed: ${e.message}"
+                _cloudUploadStatus.value = null
+                if (e is CancellationException) {
+                    _statusMessage.value = "Upload cancelled."
+                } else {
+                    _statusMessage.value = TripRelayClient.MSG_UPLOAD_FAILED
+                }
+            } finally {
+                // Ensure dialog is dismissed in all paths
+                _isUploadingCloud.value = false
+                zipFile?.let {
+                    if (it.exists()) it.delete()
+                }
             }
         }
     }

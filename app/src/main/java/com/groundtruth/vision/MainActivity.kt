@@ -569,21 +569,25 @@ private fun MainScreen(
         )
     }
 
-    // Cloud upload progress overlay dialog
+    // Cloud upload progress overlay dialog with working Cancel button
     if (state.isUploadingCloud) {
         AlertDialog(
-            onDismissRequest = { /* Modal while uploading */ },
+            onDismissRequest = { viewModel.cancelCloudUpload() },
             title = { Text("Uploading to Cloud Relay") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(state.cloudUploadStatus ?: "Uploading trip package...")
+                    Text(state.cloudUploadStatus ?: "Preparing package…")
                     LinearProgressIndicator(
                         progress = { state.cloudUploadProgress },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
-            confirmButton = {}
+            confirmButton = {
+                TextButton(onClick = { viewModel.cancelCloudUpload() }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.error)
+                }
+            }
         )
     }
 
