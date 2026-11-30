@@ -178,6 +178,12 @@ class ImageStorage @Inject constructor(
         return framesDir.listFiles { _, name -> name.endsWith(".jpg") }?.size ?: 0
     }
 
+    fun getTripFolderSize(tripId: Long, isManual: Boolean = false): Long {
+        val tripFolder = getTripFolder(tripId, isManual)
+        if (!tripFolder.exists()) return 0L
+        return tripFolder.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
     /**
      * Zip for Sharing. Only zips from internal storage.
      * No more copying to public Downloads folder.

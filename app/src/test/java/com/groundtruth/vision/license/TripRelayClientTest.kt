@@ -25,9 +25,18 @@ class TripRelayClientTest {
             dummyClient.mapError("storage_full", 503)
         )
         assertEquals(
-            "Upload confirmation failed due to checksum mismatch or expired reservation. Please retry.",
-            dummyClient.mapError("not_reservable", 400)
+            "This trip is too large for cloud sharing (limit 50 MB). Choose Mild or Strong optimization, or use Export & Share Package (Local).",
+            dummyClient.mapError("file_too_large", 413)
         )
+        assertEquals(
+            TripRelayClient.MSG_UPLOAD_FAILED,
+            dummyClient.mapError("upload_incomplete", 409)
+        )
+    }
+
+    @Test
+    fun testMaxCloudUploadBytesConstant() {
+        assertEquals(52_428_800L, TripRelayClient.MAX_CLOUD_UPLOAD_BYTES)
     }
 
     @Test
@@ -54,16 +63,11 @@ class TripRelayClientTest {
         assertNotEquals("Two phones of the same model must have distinct fingerprints", fp1, fp2)
     }
 
-    @Test
-    fun testSeatTakenIsFailure() {
-        val status = "seat_taken"
-        val isSuccess = (status == "active")
-        assertEquals(false, isSuccess)
-    }
-
     private class TripRelayClientTestHelper {
         fun mapError(code: String?, status: Int): String {
             return when (code) {
+                "file_too_large" -> TripRelayClient.MSG_FILE_TOO_LARGE
+                "upload_incomplete" -> TripRelayClient.MSG_UPLOAD_FAILED
                 "unauthorized" -> "This code is not an active paid license for this device."
                 "trip_limit_reached" -> "Active trip limit reached (maximum 5 active/reserved trips allowed per customer account)."
                 "storage_full" -> "Cloud relay storage capacity is currently full. Please try again later."

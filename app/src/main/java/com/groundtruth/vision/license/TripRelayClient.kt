@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
  * 1. Status probe (GET)
  * 2. Device enrollment (POST action: enroll)
  * 3. Trip upload reservation (POST action: reserve)
- * 4. Direct binary upload with stall detection, resume offset, and pre-retry connectivity checks (PUT signed upload URL)
+ * 4. Direct binary upload (PUT signed upload URL with 50 MB limit pre-check & 0-offset retries)
  * 5. Trip completion (POST action: complete)
  */
 class TripRelayClient(private val context: Context) {
@@ -46,8 +46,10 @@ class TripRelayClient(private val context: Context) {
         private const val ACTIVATE_LICENSE_URL = "https://tmzimdybfwbdwkjlvekx.supabase.co/functions/v1/activate-license"
         private const val SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRtemltZHliZndiZHdramx2ZWt4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUwNjIwNDIsImV4cCI6MjA5MDYzODA0Mn0.PIDqi0nfXwZcSXp166hg3IO1Zle1JV__nAsbta_CTvU"
 
+        const val MAX_CLOUD_UPLOAD_BYTES = 52_428_800L // 50 MB
         const val MSG_NO_INTERNET = "No internet connection. Connect to Wi-Fi or mobile data and try again."
         const val MSG_UPLOAD_FAILED = "Upload failed — your internet connection was interrupted or too slow. The trip was NOT delivered. Move to a stronger Wi-Fi or use mobile data and try again."
+        const val MSG_FILE_TOO_LARGE = "This trip is too large for cloud sharing (limit 50 MB). Choose Mild or Strong optimization, or use Export & Share Package (Local)."
     }
 
     data class ProbeStatus(
@@ -87,6 +89,8 @@ class TripRelayClient(private val context: Context) {
     /** Map server error codes to friendly, non-technical messages. */
     fun mapErrorCodeToMessage(code: String?, statusCode: Int): String {
         return when (code) {
+            "file_too_large" -> MSG_FILE_TOO_LARGE
+            "upload_incomplete" -> MSG_UPLOAD_FAILED
             "unauthorized" -> "This code is not an active paid license for this device."
             "trip_limit_reached" -> "Active trip limit reached (maximum 5 active/reserved trips allowed per customer account)."
             "storage_full" -> "Cloud relay storage capacity is currently full. Please try again later."
@@ -96,6 +100,7 @@ class TripRelayClient(private val context: Context) {
             "rate_limited" -> "Too many requests. Please wait a moment before trying again."
             "server_disabled" -> "Cloud relay feature is currently disabled."
             else -> when (statusCode) {
+                413 -> MSG_FILE_TOO_LARGE
                 401, 403 -> "This code is not an active paid license for this device."
                 429 -> "Too many requests. Please wait a moment."
                 503 -> "Cloud relay server is temporarily unavailable."
@@ -237,6 +242,10 @@ class TripRelayClient(private val context: Context) {
     /** Reserve trip upload slot before sending bytes. */
     suspend fun reserve(fileSize: Long, sha256Hex: String): Result<Reservation> = withContext(Dispatchers.IO) {
         try {
+            if (fileSize > MAX_CLOUD_UPLOAD_BYTES) {
+                return@withContext Result.failure(Exception(MSG_FILE_TOO_LARGE))
+            }
+
             val secretHex = secretStorage.getOrCreateSecretHex()
 
             val json = JSONObject().apply {
@@ -277,54 +286,71 @@ class TripRelayClient(private val context: Context) {
     }
 
     /**
-     * Resumable PUT upload with 60s stall detection, 3 retries (10s, 30s, 60s),
-     * pre-retry network check, and chunk progress callbacks.
+     * Binary PUT upload. Every retry re-uploads the full file from offset 0
+     * (Supabase signed URLs do NOT support Content-Range resume).
+     * Retries only on network exceptions, timeouts, and HTTP 5xx. Never retries on 4xx.
      */
     suspend fun uploadPackageBytes(
         uploadUrl: String,
         file: File,
-        onProgress: (Long, Long) -> Unit
+        onProgress: (Long, Long) -> Unit,
+        onStatus: (String) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val retryDelays = listOf(10_000L, 30_000L, 60_000L)
         var lastException: Exception? = null
-        var lastOffset = 0L
 
         for (attempt in 0..retryDelays.size) {
-            // Re-check connectivity before starting or retrying
             if (!isNetworkAvailable(context)) {
                 return@withContext Result.failure(IOException(MSG_NO_INTERNET))
+            }
+
+            if (attempt > 0) {
+                onStatus("Retrying upload (attempt $attempt of 3)…")
             }
 
             try {
                 val progressRequestBody = ProgressRequestBody(
                     file = file,
                     contentType = "application/octet-stream".toMediaType(),
-                    startOffset = lastOffset,
-                    onProgress = { uploaded, total ->
-                        lastOffset = uploaded
-                        onProgress(uploaded, total)
-                    }
+                    onProgress = onProgress
                 )
 
-                val requestBuilder = Request.Builder()
+                val request = Request.Builder()
                     .url(uploadUrl)
                     .put(progressRequestBody)
+                    .build()
 
-                if (lastOffset > 0) {
-                    requestBuilder.header("Content-Range", "bytes $lastOffset-${file.length() - 1}/${file.length()}")
-                }
+                httpClient.newCall(request).execute().use { response ->
+                    val code = response.code
+                    val bodyStr = try { response.body?.string() ?: "" } catch (_: Exception) { "" }
 
-                httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                    if (response.isSuccessful || response.code in 200..204) {
+                    if (code in 200..204) {
                         return@withContext Result.success(Unit)
-                    } else {
-                        throw IOException("HTTP upload failed with status ${response.code}")
                     }
+
+                    if (code == 413 || bodyStr.contains("EntityTooLarge", ignoreCase = true) ||
+                        bodyStr.contains("Payload too large", ignoreCase = true) ||
+                        bodyStr.contains("file_too_large", ignoreCase = true)
+                    ) {
+                        return@withContext Result.failure(IOException("FILE_TOO_LARGE"))
+                    }
+
+                    if (code in 400..499) {
+                        val msg = mapErrorCodeToMessage(null, code)
+                        return@withContext Result.failure(IOException(msg))
+                    }
+
+                    throw IOException("Server returned HTTP $code")
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 lastException = e
-                Log.w(TAG, "Upload attempt $attempt failed or stalled: ${e.message}")
+                val exMsg = e.message ?: ""
+                if (exMsg == "FILE_TOO_LARGE" || exMsg == MSG_NO_INTERNET || exMsg.contains("This code is not an active")) {
+                    return@withContext Result.failure(e)
+                }
+
+                Log.w(TAG, "Upload attempt ${attempt + 1} failed: ${e.message}")
 
                 if (attempt < retryDelays.size) {
                     val waitMs = retryDelays[attempt]
@@ -373,7 +399,7 @@ class TripRelayClient(private val context: Context) {
         }
     }
 
-    /** Full upload workflow orchestrator with phase updates. */
+    /** Full upload workflow orchestrator. */
     suspend fun performCloudUpload(
         file: File,
         onProgress: (Float, String) -> Unit
@@ -383,9 +409,13 @@ class TripRelayClient(private val context: Context) {
         }
 
         val fileSize = file.length()
+        if (fileSize > MAX_CLOUD_UPLOAD_BYTES) {
+            return@withContext UploadResult(false, null, MSG_FILE_TOO_LARGE)
+        }
+
         val sha256Hex = PhotoOptimizer.calculateSHA256(file)
 
-        // Phase 2: Reservation
+        // Reserve
         val reserveResult = reserve(fileSize, sha256Hex)
         if (reserveResult.isFailure) {
             val msg = reserveResult.exceptionOrNull()?.message ?: MSG_UPLOAD_FAILED
@@ -393,24 +423,36 @@ class TripRelayClient(private val context: Context) {
         }
         val reservation = reserveResult.getOrThrow()
 
-        // Phase 3: Resumable PUT upload with per-chunk updates
-        val putResult = uploadPackageBytes(reservation.uploadUrl, file) { uploaded, total ->
-            val pctFloat = if (total > 0) uploaded.toFloat() / total.toFloat() else 0f
-            val pctInt = (pctFloat * 100).toInt().coerceIn(0, 100)
-            val uploadedMB = String.format(Locale.US, "%.1f", uploaded / (1024.0 * 1024.0))
-            val totalMB = String.format(Locale.US, "%.1f", total / (1024.0 * 1024.0))
+        // Upload
+        val putResult = uploadPackageBytes(
+            uploadUrl = reservation.uploadUrl,
+            file = file,
+            onProgress = { uploaded, total ->
+                val pctFloat = if (total > 0) uploaded.toFloat() / total.toFloat() else 0f
+                val pctInt = (pctFloat * 100).toInt().coerceIn(0, 100)
+                val uploadedMB = String.format(Locale.US, "%.1f", uploaded / (1024.0 * 1024.0))
+                val totalMB = String.format(Locale.US, "%.1f", total / (1024.0 * 1024.0))
 
-            val mappedProgress = 0.10f + (pctFloat * 0.80f)
-            val phaseMsg = "Uploading… $pctInt% ($uploadedMB of $totalMB MB)"
-            onProgress(mappedProgress, phaseMsg)
-        }
+                val mappedProgress = 0.10f + (pctFloat * 0.80f)
+                val phaseMsg = "Uploading… $pctInt% ($uploadedMB of $totalMB MB)"
+                onProgress(mappedProgress, phaseMsg)
+            },
+            onStatus = { statusText ->
+                onProgress(0.10f, statusText)
+            }
+        )
+
         if (putResult.isFailure) {
             val ex = putResult.exceptionOrNull()
-            val msg = if (ex?.message == MSG_NO_INTERNET) MSG_NO_INTERNET else MSG_UPLOAD_FAILED
+            val msg = when (ex?.message) {
+                "FILE_TOO_LARGE" -> MSG_FILE_TOO_LARGE
+                MSG_NO_INTERNET -> MSG_NO_INTERNET
+                else -> ex?.message ?: MSG_UPLOAD_FAILED
+            }
             return@withContext UploadResult(false, null, msg)
         }
 
-        // Phase 4: Finishing
+        // Finishing
         onProgress(0.95f, "Finishing…")
 
         val completeResult = complete(reservation.tripId, sha256Hex)
@@ -430,28 +472,23 @@ class TripRelayClient(private val context: Context) {
     }
 
     /**
-     * Chunked request body with 60-second stall timer and resume offset.
+     * Request body re-uploading from offset 0 with 60-second stall timer.
      */
     private class ProgressRequestBody(
         private val file: File,
         private val contentType: MediaType,
-        private val startOffset: Long = 0L,
         private val onProgress: (Long, Long) -> Unit
     ) : RequestBody() {
         override fun contentType() = contentType
-        override fun contentLength() = file.length() - startOffset
+        override fun contentLength() = file.length()
 
         override fun writeTo(sink: BufferedSink) {
             val fileLength = file.length()
             if (fileLength <= 0) return
 
             val fileSource = file.inputStream()
-            if (startOffset > 0) {
-                fileSource.skip(startOffset)
-            }
-
             val buffer = ByteArray(64 * 1024) // 64KB chunks
-            var bytesUploaded = startOffset
+            var bytesUploaded = 0L
             var lastChunkTimestamp = System.currentTimeMillis()
 
             fileSource.use { input ->

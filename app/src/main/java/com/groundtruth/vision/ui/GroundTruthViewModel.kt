@@ -480,6 +480,14 @@ class GroundTruthViewModel @Inject constructor(
                     return@launch
                 }
 
+                // Pre-check package size before calling reserve
+                if (zipFile.length() > TripRelayClient.MAX_CLOUD_UPLOAD_BYTES) {
+                    _isUploadingCloud.value = false
+                    _cloudUploadStatus.value = null
+                    _statusMessage.value = TripRelayClient.MSG_FILE_TOO_LARGE
+                    return@launch
+                }
+
                 // 3. Perform cloud upload with per-chunk progress updates
                 val result = relayClient.performCloudUpload(file = zipFile) { progress, message ->
                     _cloudUploadProgress.value = progress
@@ -509,6 +517,10 @@ class GroundTruthViewModel @Inject constructor(
 
     suspend fun getTripFiles(tripId: Long, isManual: Boolean = false): List<File> {
         return repository.getTripFiles(tripId, isManual)
+    }
+
+    suspend fun getTripFolderSize(tripId: Long, isManual: Boolean = false): Long {
+        return repository.getTripFolderSize(tripId, isManual)
     }
 
     private fun formatFileSize(bytes: Long): String {

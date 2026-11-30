@@ -160,6 +160,10 @@ class CaptureRepository @Inject constructor(
         imageStorage.getImageCount(tripId, isManual)
     }
 
+    suspend fun getTripFolderSize(tripId: Long, isManual: Boolean = false): Long = withContext(Dispatchers.IO) {
+        imageStorage.getTripFolderSize(tripId, isManual)
+    }
+
     private suspend fun writeMetadataJson(tripId: Long, endTime: Long, photos: List<PhotoEntity>, isManual: Boolean = false) = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences("groundtruth_prefs", android.content.Context.MODE_PRIVATE)
         val testerId = prefs.getString("tester_id", "UNKNOWN")

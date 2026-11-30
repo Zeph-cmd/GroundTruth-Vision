@@ -83,6 +83,7 @@ import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.groundtruth.vision.data.storage.TransferQuality
+import com.groundtruth.vision.license.TripRelayClient
 import com.groundtruth.vision.ui.GroundTruthViewModel
 import com.groundtruth.vision.ui.MainUiState
 import com.groundtruth.vision.ui.theme.GroundTruthTheme
@@ -92,6 +93,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -359,10 +361,21 @@ private fun MainScreen(
         )
     }
 
-    // Step 3: Selection list
+    // Step 3: Selection list with individual item total sizes
     if (showTripSelection) {
         val selectedTrips = remember { mutableStateListOf<Long>() }
         val idsToSelectFrom = if (selectedShareTypeIsManual) state.availableManualBatchIds else state.availableTripIds
+        var tripSizes by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+
+        LaunchedEffect(idsToSelectFrom) {
+            val sizes = mutableMapOf<Long, Long>()
+            withContext(Dispatchers.IO) {
+                idsToSelectFrom.forEach { id ->
+                    sizes[id] = viewModel.getTripFolderSize(id, selectedShareTypeIsManual)
+                }
+            }
+            tripSizes = sizes
+        }
 
         AlertDialog(
             onDismissRequest = { showTripSelection = false },
@@ -374,6 +387,10 @@ private fun MainScreen(
                     } else {
                         LazyColumn {
                             items(idsToSelectFrom) { tripId ->
+                                val sizeBytes = tripSizes[tripId] ?: 0L
+                                val formattedSize = formatDisplayFileSize(sizeBytes)
+                                val isOverLimit = isCloudUploadMode && sizeBytes > TripRelayClient.MAX_CLOUD_UPLOAD_BYTES
+
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -391,7 +408,14 @@ private fun MainScreen(
                                         }
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("${if (selectedShareTypeIsManual) "Batch" else "Trip"} $tripId")
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${if (selectedShareTypeIsManual) "Batch" else "Trip"} $tripId", fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "Total Size: $formattedSize${if (isOverLimit) " (Exceeds 50 MB limit - use Mild/Strong optimization)" else ""}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isOverLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                                 HorizontalDivider()
                             }
@@ -552,7 +576,7 @@ private fun MainScreen(
                                 isCloudUploadMode = true
                                 showShareTypeDialog = true
                             } else {
-                                errorMessage = "This code is not an active paid license for this device."
+                                errorMessage = msg
                             }
                         }
                     },
@@ -569,7 +593,7 @@ private fun MainScreen(
         )
     }
 
-    // Cloud upload progress overlay dialog with working Cancel Upload button
+    // Cloud upload progress overlay dialog with prominent red Cancel Upload button
     if (state.isUploadingCloud) {
         AlertDialog(
             onDismissRequest = { viewModel.cancelCloudUpload() },
@@ -587,25 +611,38 @@ private fun MainScreen(
                         progress = { state.cloudUploadProgress },
                         modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = { viewModel.cancelCloudUpload() },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Cancel Upload")
+                    }
                 }
             },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.cancelCloudUpload() },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Cancel Upload")
-                }
-            },
+            confirmButton = {},
             dismissButton = null
         )
     }
 
-    // Trip inspector dialog
+    // Trip inspector dialog showing size for each trip
     if (showViewTripsDialog) {
+        var tripSizes by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+        val ids = if (isViewingManualBatches) state.availableManualBatchIds else state.availableTripIds
+
+        LaunchedEffect(ids) {
+            val sizes = mutableMapOf<Long, Long>()
+            withContext(Dispatchers.IO) {
+                ids.forEach { id ->
+                    sizes[id] = viewModel.getTripFolderSize(id, isViewingManualBatches)
+                }
+            }
+            tripSizes = sizes
+        }
+
         AlertDialog(
             onDismissRequest = {
                 showViewTripsDialog = false
@@ -620,12 +657,14 @@ private fun MainScreen(
             text = {
                 Box(modifier = Modifier.height(380.dp).fillMaxWidth()) {
                     if (viewingTripId == null) {
-                        val ids = if (isViewingManualBatches) state.availableManualBatchIds else state.availableTripIds
                         if (ids.isEmpty()) {
                             Text("No ${if (isViewingManualBatches) "batches" else "trips"} recorded yet.", modifier = Modifier.align(Alignment.Center))
                         } else {
                             LazyColumn {
                                 items(ids) { tripId ->
+                                    val sizeBytes = tripSizes[tripId] ?: 0L
+                                    val formattedSize = formatDisplayFileSize(sizeBytes)
+
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -635,7 +674,10 @@ private fun MainScreen(
                                     ) {
                                         Icon(Icons.Default.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                         Spacer(modifier = Modifier.width(12.dp))
-                                        Text("${if (isViewingManualBatches) "Batch" else "Trip"} $tripId", style = MaterialTheme.typography.bodyLarge)
+                                        Column {
+                                            Text("${if (isViewingManualBatches) "Batch" else "Trip"} $tripId", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                            Text("Total Size: $formattedSize", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                     HorizontalDivider()
                                 }
@@ -731,7 +773,6 @@ private fun MainScreen(
             )
             ActionButtons(
                 isCapturing = state.isCapturing,
-                isRelayEnabled = state.isCloudUploadAvailable,
                 onStart = { viewModel.startTrip() },
                 onEnd = { viewModel.endTrip() },
                 onTakePhoto = { viewModel.takeManualPhoto(lifecycleOwner) },
@@ -750,6 +791,7 @@ private fun MainScreen(
                     showShareTypeDialog = true
                 },
                 onUploadCloud = {
+                    viewModel.checkRelayStatus()
                     if (!state.hasCloudSharingCredential) {
                         showConnectCloudSharingDialog = true
                     } else {
@@ -937,7 +979,6 @@ private fun MetricItem(icon: ImageVector, value: String, label: String) {
 @Composable
 private fun ActionButtons(
     isCapturing: Boolean,
-    isRelayEnabled: Boolean,
     onStart: () -> Unit,
     onEnd: () -> Unit,
     onTakePhoto: () -> Unit,
@@ -1008,17 +1049,15 @@ private fun ActionButtons(
             }
         }
 
-        if (isRelayEnabled) {
-            Button(
-                onClick = onUploadCloud,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
-            ) {
-                Icon(Icons.Default.CloudUpload, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Upload to Cloud Relay")
-            }
+        Button(
+            onClick = onUploadCloud,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
+        ) {
+            Icon(Icons.Default.CloudUpload, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Upload to Cloud Relay")
         }
 
         Button(
@@ -1062,6 +1101,16 @@ private fun FilePreview(file: File) {
         contentAlignment = Alignment.Center
     ) {
         Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.Gray)
+    }
+}
+
+private fun formatDisplayFileSize(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    val kb = bytes / 1024.0
+    return if (mb >= 1.0) {
+        String.format(Locale.US, "%.1f MB", mb)
+    } else {
+        String.format(Locale.US, "%.0f KB", kb)
     }
 }
 
