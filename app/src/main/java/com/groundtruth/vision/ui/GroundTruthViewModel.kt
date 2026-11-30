@@ -465,9 +465,12 @@ class GroundTruthViewModel @Inject constructor(
                     repository.getAllTripIdsFromStorage()
                 }
 
-                // 2. Packaging watchdog (120 seconds timeout)
+                // 2. Packaging watchdog (120 seconds timeout) with live progress reporting
                 zipFile = withTimeoutOrNull(120_000L) {
-                    repository.prepareZipForSharing(zipFileName, targetIds, quality)
+                    repository.prepareZipForSharing(zipFileName, targetIds, quality) { progress, message ->
+                        _cloudUploadProgress.value = progress
+                        _cloudUploadStatus.value = message
+                    }
                 }
 
                 if (zipFile == null || !zipFile.exists()) {

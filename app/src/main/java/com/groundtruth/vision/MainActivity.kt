@@ -569,25 +569,38 @@ private fun MainScreen(
         )
     }
 
-    // Cloud upload progress overlay dialog with working Cancel button
+    // Cloud upload progress overlay dialog with working Cancel Upload button
     if (state.isUploadingCloud) {
         AlertDialog(
             onDismissRequest = { viewModel.cancelCloudUpload() },
-            title = { Text("Uploading to Cloud Relay") },
+            title = { Text("Uploading to Cloud Relay", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(state.cloudUploadStatus ?: "Preparing package…")
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text(
+                        state.cloudUploadStatus ?: "Preparing package…",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                     LinearProgressIndicator(
                         progress = { state.cloudUploadProgress },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { viewModel.cancelCloudUpload() }) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.error)
+                Button(
+                    onClick = { viewModel.cancelCloudUpload() },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Cancel Upload")
                 }
-            }
+            },
+            dismissButton = null
         )
     }
 

@@ -23,13 +23,14 @@ class PackageExporter @Inject constructor(
 
     /**
      * Exports selected trips or manual batches into a `.rvtrip` zip package.
-     * Supports Original, Mild, and Strong transfer quality options.
+     * Supports Original, Mild, and Strong transfer quality options with progress reporting.
      * Leaves original source files completely untouched.
      */
     fun exportPackage(
         zipFileName: String,
         tripIds: List<Long>? = null,
-        quality: TransferQuality = TransferQuality.ORIGINAL
+        quality: TransferQuality = TransferQuality.ORIGINAL,
+        onProgress: ((Float, String) -> Unit)? = null
     ): File? {
         val baseFolder = File(context.filesDir, "GroundTruth/Trips")
         if (!baseFolder.exists()) return null
@@ -39,6 +40,8 @@ class PackageExporter @Inject constructor(
         if (zipFile.exists()) {
             zipFile.delete()
         }
+
+        onProgress?.invoke(0.01f, "Preparing package… (Locating trips)")
 
         val sourceFolders = if (tripIds == null) {
             val trips = baseFolder.listFiles { f -> f.isDirectory && f.name.startsWith("Trip_") }?.toList() ?: emptyList()
@@ -54,6 +57,7 @@ class PackageExporter @Inject constructor(
 
         // If quality is ORIGINAL, zip original folders directly
         if (!quality.isDerivative()) {
+            onProgress?.invoke(0.04f, "Preparing package… (Archiving files)")
             return imageStorage.zipDataForSharing(zipFileName, tripIds)
         }
 
@@ -62,10 +66,15 @@ class PackageExporter @Inject constructor(
         tempStagingDir.mkdirs()
 
         try {
-            val derivativeFolders = sourceFolders.map { srcDir ->
+            val totalFolders = sourceFolders.size
+            val derivativeFolders = sourceFolders.mapIndexed { idx, srcDir ->
+                val folderPct = 0.02f + (0.05f * (idx + 1) / totalFolders)
+                onProgress?.invoke(folderPct, "Preparing package… (Optimizing trip ${idx + 1} of $totalFolders)")
                 val targetDir = File(tempStagingDir, srcDir.name)
                 PhotoOptimizer.createDerivativeTripFolder(srcDir, targetDir, quality)
             }
+
+            onProgress?.invoke(0.07f, "Preparing package… (Creating zip archive)")
 
             ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
                 if (derivativeFolders.size > 1) {
@@ -91,26 +100,28 @@ class PackageExporter @Inject constructor(
                     zos.closeEntry()
                 }
 
-                for (tripFolder in derivativeFolders) {
-                    val entryPrefix = if (derivativeFolders.size > 1) "${tripFolder.name}/" else ""
+                val allFiles = derivativeFolders.flatMap { folder -> folder.walkTopDown().filter { it.isFile }.toList() }
+                val totalFilesCount = allFiles.size.coerceAtLeast(1)
 
-                    tripFolder.walkTopDown().forEach { file ->
-                        if (file.isFile) {
-                            val entryName = entryPrefix + file.relativeTo(tripFolder).path
-                            zos.putNextEntry(ZipEntry(entryName))
-                            file.inputStream().use { it.copyTo(zos) }
-                            zos.closeEntry()
-                        }
-                    }
+                allFiles.forEachIndexed { i, file ->
+                    val zipPct = 0.07f + (0.03f * (i + 1) / totalFilesCount)
+                    onProgress?.invoke(zipPct, "Preparing package… ($i of $totalFilesCount files)")
+
+                    val tripFolder = derivativeFolders.first { f -> file.startsWith(f) }
+                    val entryPrefix = if (derivativeFolders.size > 1) "${tripFolder.name}/" else ""
+                    val entryName = entryPrefix + file.relativeTo(tripFolder).path
+                    zos.putNextEntry(ZipEntry(entryName.replace("\\", "/")))
+                    file.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
                 }
             }
 
+            onProgress?.invoke(0.10f, "Package ready")
             return zipFile
         } catch (e: Exception) {
             Log.e(TAG, "Failed creating optimized package", e)
             return null
         } finally {
-            // Safely clean up temporary derivative directory
             tempStagingDir.deleteRecursively()
         }
     }

@@ -128,7 +128,8 @@ class CaptureRepository @Inject constructor(
     suspend fun prepareZipForSharing(
         zipFileName: String,
         tripIds: List<Long>? = null,
-        quality: com.groundtruth.vision.data.storage.TransferQuality = com.groundtruth.vision.data.storage.TransferQuality.ORIGINAL
+        quality: com.groundtruth.vision.data.storage.TransferQuality = com.groundtruth.vision.data.storage.TransferQuality.ORIGINAL,
+        onProgress: ((Float, String) -> Unit)? = null
     ): File? = withContext(Dispatchers.IO) {
         val idsToExport = tripIds ?: (getAllTripIdsFromStorage() + getAllManualBatchIdsFromStorage())
         idsToExport.forEach { id ->
@@ -140,7 +141,7 @@ class CaptureRepository @Inject constructor(
             imageStorage.generateManifest(id, isManual)
         }
         com.groundtruth.vision.data.storage.PackageExporter(context, imageStorage)
-            .exportPackage(zipFileName, tripIds, quality)
+            .exportPackage(zipFileName, tripIds, quality, onProgress)
     }
 
     suspend fun getAllTripIdsFromStorage(): List<Long> = withContext(Dispatchers.IO) {
